@@ -1,0 +1,173 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Coup</title>
+  <link rel="stylesheet" href="/style.css" />
+</head>
+<body>
+
+  <!-- USERNAME SCREEN — shown when no username is known yet -->
+  <div id="screen-username" class="screen active">
+    <div class="card center-card">
+      <h1 class="logo">COUP</h1>
+      <p id="username-tagline" class="tagline">Enter your name to join</p>
+      <form id="username-form">
+        <input
+          id="username-input"
+          type="text"
+          placeholder="Enter your username"
+          maxlength="20"
+          autocomplete="off"
+          required
+        />
+        <button type="submit" id="username-btn" class="btn btn-primary">Join Game</button>
+        <p id="username-error" class="error hidden"></p>
+      </form>
+    </div>
+  </div>
+
+  <!-- LOBBY SCREEN -->
+  <div id="screen-lobby" class="screen">
+    <div class="card lobby-card">
+      <h1 class="logo">COUP</h1>
+
+      <div class="room-info">
+        <span class="label">Room Code</span>
+        <span id="room-code-display" class="room-code">——</span>
+      </div>
+
+      <div class="share-row">
+        <input id="share-link" class="share-input" readonly placeholder="Generating link…" />
+        <button id="btn-copy" class="btn btn-small">Copy</button>
+      </div>
+
+      <div class="player-list-wrap">
+        <span class="label">Players</span>
+        <ul id="player-list" class="player-list"></ul>
+      </div>
+
+      <p id="lobby-status" class="status-msg">Waiting for players…</p>
+      <p id="lobby-error" class="error hidden"></p>
+
+      <button id="btn-start" class="btn btn-primary hidden">Start Game</button>
+    </div>
+  </div>
+
+  <!-- GAME SCREEN -->
+  <div id="screen-game" class="screen">
+    <button id="rules-toggle" class="rules-btn" title="How to Play">i</button>
+    <div id="rules-panel" class="rules-panel hidden">
+      <p class="cheatsheet-title">How to Play</p>
+      <ol class="rules-list">
+        <li><strong>Your turn:</strong> choose one action — Income, Foreign Aid, Tax, Steal, Assassinate, Exchange, or Coup.</li>
+        <li><strong>Character actions</strong> (Tax, Steal, Assassinate, Exchange) can be <em>challenged</em> by any player before they resolve.</li>
+        <li><strong>Challenge:</strong> the accused reveals a card. If they have it, the challenger loses a card and the accused draws a replacement. If they don't, the accused loses that card and the action fails.</li>
+        <li><strong>Blocking:</strong> Some actions can be blocked by other players claiming specific characters.</li>
+        <li><strong>Losing a card:</strong> when forced to lose a card you choose which one — it is removed permanently.</li>
+        <li><strong>Elimination:</strong> lose both your cards and you're out.</li>
+        <li><strong>Last one alive wins!</strong></li>
+      </ol>
+    </div>
+    <button id="cheatsheet-toggle" class="cheatsheet-btn" title="Card Reference">?</button>
+    <div id="cheatsheet" class="cheatsheet hidden">
+      <p class="cheatsheet-title">Card Reference</p>
+      <table class="cheatsheet-table">
+        <thead>
+          <tr><th>Card</th><th>Action</th><th>Blocks</th></tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td><span class="cs-card cs-duke">Duke</span></td>
+            <td>Tax: +3 coins</td>
+            <td>Foreign Aid</td>
+          </tr>
+          <tr>
+            <td><span class="cs-card cs-assassin">Assassin</span></td>
+            <td>Assassinate: pay 3, remove a card</td>
+            <td>—</td>
+          </tr>
+          <tr>
+            <td><span class="cs-card cs-contessa">Contessa</span></td>
+            <td>—</td>
+            <td>Assassinate</td>
+          </tr>
+          <tr>
+            <td><span class="cs-card cs-captain">Captain</span></td>
+            <td>Steal: take up to 2 coins</td>
+            <td>Steal</td>
+          </tr>
+          <tr>
+            <td><span class="cs-card cs-ambassador">Ambassador</span></td>
+            <td>Exchange: swap one card</td>
+            <td>Steal</td>
+          </tr>
+        </tbody>
+      </table>
+    </div>
+    <div class="game-wrap">
+      <h1 class="logo game-logo">COUP</h1>
+
+      <div id="turn-banner" class="turn-banner"></div>
+
+      <section class="your-area">
+        <p class="section-label">Your Cards</p>
+        <div id="your-cards" class="cards-row"></div>
+        <div class="your-info">
+          <span id="your-name" class="player-name-lg"></span>
+          <span class="coin-badge"><span id="your-coins">2</span> coins</span>
+        </div>
+      </section>
+
+      <section id="action-area" class="action-area">
+        <p class="section-label">Choose an Action</p>
+        <div class="action-buttons">
+          <button class="btn-action" data-action="income">
+            Income <span class="action-detail">+1 coin</span>
+          </button>
+          <button class="btn-action" data-action="foreignAid">
+            Foreign Aid <span class="action-detail">+2 coins</span>
+          </button>
+          <button class="btn-action" data-action="tax">
+            Tax <span class="action-detail">+3 coins · Duke</span>
+          </button>
+          <button class="btn-action" data-action="steal">
+            Steal <span class="action-detail">Captain</span>
+          </button>
+          <button class="btn-action" data-action="assassinate">
+            Assassinate <span class="action-detail">Assassin</span>
+          </button>
+          <button class="btn-action" data-action="exchange">
+            Exchange <span class="action-detail">Ambassador</span>
+          </button>
+          <button class="btn-action" data-action="coup">
+            Coup <span class="action-detail">-7 coins · target loses 1 card</span>
+          </button>
+        </div>
+      </section>
+
+      <div id="target-picker" class="target-picker hidden">
+        <p id="target-picker-label" class="section-label">Choose a target</p>
+        <div id="target-buttons" class="action-buttons"></div>
+        <button id="cancel-target" class="btn-action cancel-btn">Cancel</button>
+      </div>
+
+      <section class="others-area">
+        <p class="section-label">Players</p>
+        <div id="others-list"></div>
+      </section>
+    </div>
+  </div>
+
+  <div id="modal-overlay" class="overlay hidden">
+    <div class="modal-box">
+      <p id="modal-title" class="modal-title"></p>
+      <div id="modal-content" class="modal-content"></div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="/lobby.js"></script>
+</body>
+</html>

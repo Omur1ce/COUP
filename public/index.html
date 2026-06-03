@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Coup</title>
+  <link rel="stylesheet" href="style.css" />
+</head>
+<body>
+  <!-- LOGIN SCREEN -->
+  <div id="screen-login" class="screen active">
+    <div class="card center-card">
+      <h1 class="logo">COUP</h1>
+      <p class="tagline">Bluff. Betray. Survive.</p>
+      <form id="login-form">
+        <input
+          id="username-input"
+          type="text"
+          placeholder="Enter your username"
+          maxlength="20"
+          autocomplete="off"
+          required
+        />
+        <button type="submit" class="btn btn-primary">Enter</button>
+      </form>
+    </div>
+  </div>
+
+  <!-- HOME SCREEN -->
+  <div id="screen-home" class="screen">
+    <div class="card center-card">
+      <h1 class="logo">COUP</h1>
+      <p id="welcome-msg" class="tagline"></p>
+      <div class="btn-group">
+        <button id="btn-host" class="btn btn-primary">Host Game</button>
+        <button id="btn-join" class="btn btn-secondary">Join Game</button>
+      </div>
+
+      <!-- Join panel (hidden by default) -->
+      <div id="join-panel" class="panel hidden">
+        <input
+          id="room-code-input"
+          type="text"
+          placeholder="Room code"
+          maxlength="6"
+          autocomplete="off"
+        />
+        <button id="btn-join-submit" class="btn btn-primary">Join</button>
+        <p id="join-error" class="error hidden"></p>
+      </div>
+    </div>
+  </div>
+
+  <script src="/socket.io/socket.io.js"></script>
+  <script src="home.js"></script>
+</body>
+</html>
