@@ -1,0 +1,933 @@
+
+● Update(public\lobby.js)
+  ⎿  Added 1 line, removed 1 line
+      274      const btn = document.createElemen
+           t('button');
+      275      btn.className = 'btn-action';      276      btn.dataset.target = p.username;
+      277 -    btn.innerHTML = `${esc(p.username          -)} <span class="action-detail">${p.co
+          -ins} 💰 \xB7 ${p.cardCount} card${p.c
+          -ardCount !== 1 ? 's' : ''}</span>`;  
+      277 +    btn.innerHTML = `${esc(p.username
+          +)} <span class="action-detail">${p.co
+          +ins} coins · ${p.cardCount} card${p.c
+          +ardCount !== 1 ? 's' : ''}</span>`;  
+      278      container.appendChild(btn);
+      279    });
+      280    const cancel = document.createEleme
+           nt('button');
+
+● Update(public\lobby.js)
+  ⎿  Added 1 line, removed 1 line
+      398    waitingForDiscard = false;
+      399    document.getElementById('action-are
+           a').classList.add('action-hidden');      400    const banner = document.getElementB
+           yId('turn-banner');      401 -  banner.textContent = winner === use
+          -rname ? '🏆 You win!' : `🏆 ${esc(win
+          -ner)} wins!`;                        
+      401 +  banner.textContent = winner === use
+          +rname ? 'You win!' : `${esc(winner)} 
+          +wins!`;                              
+      402    banner.classList.add('your-turn');
+      403  });
+
+● Now the coin cap in server.js:
+
+● Update(server.js)
+  ⎿  Added 4 lines, removed 4 lines
+      135      if (player.id !== socket.id) retu
+           rn callback({ success: false, error: 
+           'Not your turn.' });      136  
+      137      if (action === 'income') {      138 -      player.coins += 1;             
+      138 +      player.coins = Math.min(10, pla
+          +yer.coins + 1);                      
+      139      } else if (action === 'foreignAid
+           ') {
+      140 -      player.coins += 2;             
+      140 +      player.coins = Math.min(10, pla
+          +yer.coins + 2);                      
+      141      } else if (action === 'tax') {
+      142 -      player.coins += 3;             
+      142 +      player.coins = Math.min(10, pla
+          +yer.coins + 3);                      
+      143      } else if (action === 'steal') {
+      144        const target = room.players.fin
+           d(p => p.username === targetUsername)
+           ;
+      145        if (!target) return callback({
+           success: false, error: 'Target not fo
+           und.' });
+      146        const amount = Math.min(target.
+           coins, 2);
+      147        target.coins -= amount;
+      148 -      player.coins += amount;        
+      148 +      player.coins = Math.min(10, pla
+          +yer.coins + amount);                 
+      149      } else if (action === 'assassinat
+           e') {
+      150        const target = room.players.fin
+           d(p => p.username === targetUsername)
+           ;
+      151        if (!target) return callback({
+           success: false, error: 'Target not fo
+           und.' });
+
+● Restart the server and hard-refresh. Changes made:
+
+  - All "gold" → "coin/coins" in buttons and labels  - All emojis removed (💰, 🏆)
+  - Coin display in your panel and others list now  reads e.g. 4 coins
+  - Target picker shows 3 coins · 2 cards
+  - Income/foreignAid/tax/steal all cap at 10 coins on
+  the server
+
+✻ Churned for 1m 43s
+
+❯ ok now you need to create an intermediary stage        between an action and the action actually having an  
+  effect. This is called a block. some actions have a  
+  counter action and I will list them now: Foreign Aid 
+  - Countered by Duke. Assassinate - Counterd by       
+  Contessa. Steal - Countered by Captain and           
+  Ambassador. So when any 3 of these actions occur,    
+  there should be a moment where the target may block  
+  an assassination or a steal. In the case of foreign  
+  aid, any player may block it.                        
+  
+● This is a substantial feature — I'll plan it clearly
+  before writing code.
+  Design:
+  - When Foreign Aid/Steal/Assassinate is taken, the  server enters a blockPhase instead of resolving
+  immediately
+  - Eligible blockers see Block/Allow buttons inline in  their action area (same pattern as discard/target
+  picker)
+  - The actor sees "Waiting for [name] to respond…"
+  - If blocked → action cancelled, turn advances
+  - If all eligible players allow → action resolves
+  normally
+  - A new pendingBlock flag (like pendingDiscard) stops  renderGame from clobbering the action area during
+  the block window
+
+  Let me implement it:
+
+● Update(server.js)
+  ⎿  Added 28 lines
+       71    });
+       72  }
+       73         74 +function resolveBlockableAction(room,
+          + phase) {                                   75 +  const actor = room.players.find(p =
+          +> p.id === phase.actorId);           
+       76 +  if (phase.action === 'foreignAid') 
+          +{                                    
+       77 +    if (actor) actor.coins = Math.min
+          +(10, actor.coins + 2);               
+       78 +    room.currentPlayerIdx = (phase.ac
+          +torIdx + 1) % room.players.length;   
+       79 +    broadcastUpdate(room);           
+       80 +  } else if (phase.action === 'steal'
+          +) {                                  
+       81 +    const target = room.players.find(
+          +p => p.id === phase.targetId);       
+       82 +    if (actor && target) {           
+       83 +      const amount = Math.min(target.
+          +coins, 2);                           
+       84 +      target.coins -= amount;        
+       85 +      actor.coins = Math.min(10, acto
+          +r.coins + amount);                   
+       86 +    }                                
+       87 +    room.currentPlayerIdx = (phase.ac
+          +torIdx + 1) % room.players.length;   
+       88 +    broadcastUpdate(room);           
+       89 +  } else if (phase.action === 'assass
+          +inate') {                            
+       90 +    const target = room.players.find(
+          +p => p.id === phase.targetId);       
+       91 +    if (target) {                    
+       92 +      room.waitingForDiscard = { targ
+          +etId: target.id, assassinIdx: phase.a
+          +ctorIdx };                           
+       93 +      const targetSock = io.sockets.s
+          +ockets.get(target.id);               
+       94 +      if (targetSock) targetSock.emit
+          +('chooseCardToDiscard', { cards: targ
+          +et.cards });                         
+       95 +      const actorSock = io.sockets.so
+          +ckets.get(phase.actorId);            
+       96 +      if (actorSock) actorSock.emit('
+          +awaitingDiscard', { targetName: phase
+          +.targetUsername });                  
+       97 +      broadcastUpdate(room);         
+       98 +    }                                
+       99 +  }                                  
+      100 +}                                    
+      101 +                                     
+      102  io.on('connection', (socket) => {
+      103    socket.on('createRoom', ({ username
+            }, callback) => {
+      104      const code = generateRoomCode();
+
+● Update(server.js)
+  ⎿  Added 1 line, removed 1 line
+      155      console.log('[takeAction]', { act
+           ion, targetUsername });
+      156      const room = rooms.get(code);      157      if (!room) return callback({ succ
+           ess: false, error: 'Room not found.'            });
+      158 -    if (room.waitingForDiscard || roo
+          -m.waitingForExchange) {              
+      158 +    if (room.waitingForDiscard || roo
+          +m.waitingForExchange || room.blockPha
+          +se) {                                
+      159        return callback({ success: fals
+           e, error: 'Waiting for another player
+           .' });
+      160      }
+      161  
+
+● Now replace the three blockable action branches:
+
+● Update(server.js)
+  ⎿  Added 30 lines, removed 7 lines
+      165      if (action === 'income') {
+      166        player.coins = Math.min(10, pla
+           yer.coins + 1);      167      } else if (action === 'foreignAid
+           ') {      168 -      player.coins = Math.min(10, pla
+          -yer.coins + 2);                      
+      168 +      const blockers = room.players.f
+          +ilter(p => p.id !== socket.id);      
+      169 +      room.blockPhase = {            
+      170 +        action: 'foreignAid', actorId
+          +x: room.currentPlayerIdx, actorId: so
+          +cket.id,                             
+      171 +        targetId: null, targetUsernam
+          +e: null,                             
+      172 +        waitingFor: new Set(blockers.
+          +map(p => p.id)),                     
+      173 +      };                             
+      174 +      io.to(room.code).emit('blockPha
+          +seStart', {                          
+      175 +        action: 'foreignAid', actorNa
+          +me: player.username, targetName: null
+          +,                                    
+      176 +        blockedBy: ['Duke'], blockerU
+          +sernames: blockers.map(p => p.usernam
+          +e),                                  
+      177 +      });                            
+      178 +      return callback({ success: true
+          + });                                 
+      179      } else if (action === 'tax') {
+      180        player.coins = Math.min(10, pla
+           yer.coins + 3);
+      181      } else if (action === 'steal') {
+      182        const target = room.players.fin
+           d(p => p.username === targetUsername)
+           ;
+      183        if (!target) return callback({
+           success: false, error: 'Target not fo
+           und.' });
+      174 -      const amount = Math.min(target.
+          -coins, 2);                           
+      175 -      target.coins -= amount;        
+      176 -      player.coins = Math.min(10, pla
+          -yer.coins + amount);                 
+      184 +      room.blockPhase = {            
+      185 +        action: 'steal', actorIdx: ro
+          +om.currentPlayerIdx, actorId: socket.
+          +id,                                  
+      186 +        targetId: target.id, targetUs
+          +ername: target.username,             
+      187 +        waitingFor: new Set([target.i
+          +d]),                                 
+      188 +      };                             
+      189 +      io.to(room.code).emit('blockPha
+          +seStart', {                          
+      190 +        action: 'steal', actorName: p
+          +layer.username, targetName: target.us
+          +ername,                              
+      191 +        blockedBy: ['Captain', 'Ambas
+          +sador'], blockerUsernames: [target.us
+          +ername],                             
+      192 +      });                            
+      193 +      return callback({ success: true
+          + });                                 
+      194      } else if (action === 'assassinat
+           e') {
+      195        const target = room.players.fin
+           d(p => p.username === targetUsername)
+           ;
+      196        if (!target) return callback({
+           success: false, error: 'Target not fo
+           und.' });
+      197        if (player.coins < 3) return ca
+           llback({ success: false, error: 'Need
+            at least 3 coins.' });
+      198        player.coins -= 3;
+      182 -      room.waitingForDiscard = { targ
+          -etId: target.id, assassinIdx: room.cu
+          -rrentPlayerIdx };                    
+      183 -      const targetSock = io.sockets.s
+          -ockets.get(target.id);               
+      184 -      if (targetSock) targetSock.emit
+          -('chooseCardToDiscard', { cards: targ
+          -et.cards });                         
+      199 +      room.blockPhase = {            
+      200 +        action: 'assassinate', actorI
+          +dx: room.currentPlayerIdx, actorId: s
+          +ocket.id,                            
+      201 +        targetId: target.id, targetUs
+          +ername: target.username,             
+      202 +        waitingFor: new Set([target.i
+          +d]),                                 
+      203 +      };                             
+      204 +      io.to(room.code).emit('blockPha
+          +seStart', {                          
+      205 +        action: 'assassinate', actorN
+          +ame: player.username, targetName: tar
+          +get.username,                        
+      206 +        blockedBy: ['Contessa'], bloc
+          +kerUsernames: [target.username],     
+      207 +      });                            
+      208        broadcastUpdate(room);
+      209        return callback({ success: true
+            });
+      210      } else if (action === 'coup') {
+
+● Now add the blockAction and allowAction handlers
+  before the disconnect handler:
+● Update(server.js)
+  ⎿  Added 25 lines
+      290      callback({ success: true });
+      291    });
+      292        293 +  socket.on('blockAction', ({ code },
+          + callback) => {                            294 +    const room = rooms.get(code);    
+      295 +    if (!room || !room.blockPhase) re
+          +turn callback({ success: false, error
+          +: 'No active block phase.' });       
+      296 +    const phase = room.blockPhase;   
+      297 +    if (!phase.waitingFor.has(socket.
+          +id)) return callback({ success: false
+          +, error: 'You cannot block this.' });
+      298 +    const blocker = room.players.find
+          +(p => p.id === socket.id);           
+      299 +    delete room.blockPhase;          
+      300 +    io.to(room.code).emit('actionBloc
+          +ked', { blockerName: blocker ? blocke
+          +r.username : 'A player', action: phas
+          +e.action });                         
+      301 +    room.currentPlayerIdx = (phase.ac
+          +torIdx + 1) % room.players.length;   
+      302 +    broadcastUpdate(room);           
+      303 +    callback({ success: true });     
+      304 +  });                                
+      305 +                                     
+      306 +  socket.on('allowAction', ({ code },
+          + callback) => {                      
+      307 +    const room = rooms.get(code);    
+      308 +    if (!room || !room.blockPhase) re
+          +turn callback({ success: false, error
+          +: 'No active block phase.' });       
+      309 +    const phase = room.blockPhase;   
+      310 +    if (!phase.waitingFor.has(socket.
+          +id)) return callback({ success: false
+          +, error: 'You cannot allow this.' });
+      311 +    phase.waitingFor.delete(socket.id
+          +);                                   
+      312 +    if (phase.waitingFor.size > 0) re
+          +turn callback({ success: true });    
+      313 +    delete room.blockPhase;          
+      314 +    resolveBlockableAction(room, phas
+          +e);                                  
+      315 +    callback({ success: true });     
+      316 +  });                                
+      317 +                                     
+      318    socket.on('disconnect', () => {
+      319      for (const [code, room] of rooms)
+            {
+      320        const idx = room.players.findIn
+           dex(p => p.id === socket.id);
+
+● Now the client. Add pendingBlock state var:
+
+● Update(public\lobby.js) 
+  ⎿  Added 1 line
+      11  let pendingTargetedAction = null;
+      12  let pendingDiscard = false;
+      13  let waitingForDiscard = false;      14 +let pendingBlock = false;             
+      15        16  const screens = {
+      17    username: document.getElementById('s
+          creen-username'),
+
+● Update renderGame to respect pendingBlock:
+
+● Update(public\lobby.js) 
+  ⎿  Added 13 lines, removed 6 lines
+      217      yourCardsEl.appendChild(div);
+      218    });
+      219        220 -  // Action buttons visible only on y
+          -our turn (skip if waiting to discard)      220 +  // Action buttons visible only on y
+          +our turn (skip if waiting to discard 
+          +or block)                            
+      221    if (!pendingDiscard) {
+      222 -    if (state.isYourTurn) {          
+      223 -      if (!waitingForDiscard) restore
+          -MainActions();                       
+      224 -      document.getElementById('action
+          --area').classList.remove('action-hidd
+          -en');                                
+      222 +    if (pendingBlock) {              
+      223 +      if (!state.isYourTurn) {       
+      224 +        pendingBlock = false;        
+      225 +        document.getElementById('acti
+          +on-area').classList.add('action-hidde
+          +n');                                 
+      226 +      }                              
+      227      } else {
+      226 -      waitingForDiscard = false;     
+      227 -      document.getElementById('action
+          --area').classList.add('action-hidden'
+          -);                                   
+      228 +      if (state.isYourTurn) {        
+      229 +        if (!waitingForDiscard) resto
+          +reMainActions();                     
+      230 +        document.getElementById('acti
+          +on-area').classList.remove('action-hi
+          +dden');                              
+      231 +      } else {                       
+      232 +        waitingForDiscard = false;   
+      233 +        document.getElementById('acti
+          +on-area').classList.add('action-hidde
+          +n');                                 
+      234 +      }                              
+      235      }
+      236    }
+      237  
+
+● Update the action-area click handler — add block
+  response handling and intercept foreignAid:
+● Update(public\lobby.js)
+  ⎿  Added 10 lines
+      153    const btn = e.target.closest('.btn-
+           action');
+      154    if (!btn || !roomCode) return;      155  
+      156 +  if (btn.dataset.blockResponse !== u          +ndefined) {                          
+      157 +    const response = btn.dataset.bloc
+          +kResponse;                           
+      158 +    pendingBlock = false;            
+      159 +    restoreMainActions();            
+      160 +    socket.emit(response === 'block' 
+          +? 'blockAction' : 'allowAction', { co
+          +de: roomCode }, ({ success, error }) 
+          +=> {                                 
+      161 +      if (!success) console.error('Bl
+          +ock response failed:', error);       
+      162 +    });                              
+      163 +    return;                          
+      164 +  }                                  
+      165 +                                     
+      166    if (btn.dataset.discard !== undefin
+           ed) {
+      167      const cardIdx = parseInt(btn.data
+           set.discard, 10);
+      168      pendingDiscard = false;
+
+● Intercept foreignAid before the normal emit path:
+
+● Update(public\lobby.js) 
+  ⎿  Added 10 lines
+      191      return;
+      192    }
+      193        194 +  if (action === 'foreignAid') {     
+      195 +    pendingBlock = true;                   196 +    document.querySelector('#action-a
+          +rea .section-label').textContent = 'W
+          +aiting for players to respond…';     
+      197 +    document.querySelector('#action-a
+          +rea .action-buttons').innerHTML = '';
+      198 +    socket.emit('takeAction', { code:
+          + roomCode, action }, ({ success, erro
+          +r }) => {                            
+      199 +      if (!success) { pendingBlock = 
+          +false; restoreMainActions(); console.
+          +error('Action failed:', error); }    
+      200 +    });                              
+      201 +    return;                          
+      202 +  }                                  
+      203 +                                     
+      204    btn.disabled = true;
+      205    socket.emit('takeAction', { code: r
+           oomCode, action }, ({ success, error
+           }) => {
+      206      btn.disabled = false;
+
+● Update submitTargetedAction — steal/assassinate now
+  enter block phase, coup keeps old direct discard
+  flow:
+
+● Update(public\lobby.js) 
+  ⎿  Added 6 lines, removed 1 line
+      320  
+      321  function submitTargetedAction(targetU
+           sername) {      322    const action = pendingTargetedActio
+           n;      323 -  if (action === 'assassinate' || act
+          -ion === 'coup') {                    
+      323 +  if (action === 'coup') {           
+      324      waitingForDiscard = true;
+      325      document.querySelector('#action-a
+           rea .section-label').textContent = `W
+           aiting for ${esc(targetUsername)} to
+           lose a card…`;
+      326      document.querySelector('#action-a
+           rea .action-buttons').innerHTML = '';
+      327 +  } else if (action === 'steal' || ac
+          +tion === 'assassinate') {            
+      328 +    pendingBlock = true;             
+      329 +    document.querySelector('#action-a
+          +rea .section-label').textContent = 'W
+          +aiting for response…';               
+      330 +    document.querySelector('#action-a
+          +rea .action-buttons').innerHTML = '';
+      331    } else {
+      332      restoreMainActions();
+      333    }
+     ...
+      335      if (!success) {
+      336        console.error('Action failed:',
+            error);
+      337        waitingForDiscard = false;
+      338 +      pendingBlock = false;          
+      339        restoreMainActions();
+      340      }
+      341    });
+
+● Now add the three new socket event handlers at the
+  bottom:
+● Update(public\lobby.js)
+  ⎿  Added 50 lines
+      425    return div; 
+      426  }
+      427        428 +// ── Block phase ──                 
+      429 +socket.on('blockPhaseStart', ({ actio          +n, actorName, targetName, blockedBy, 
+          +blockerUsernames }) => {             
+      430 +  const isActor = actorName === usern
+          +ame;                                 
+      431 +  const isBlocker = blockerUsernames.
+          +includes(username);                  
+      432 +  if (!isActor && !isBlocker) return;
+      433 +                                     
+      434 +  pendingBlock = true;               
+      435 +  const area = document.getElementByI
+          +d('action-area');                    
+      436 +  area.classList.remove('action-hidde
+          +n');                                 
+      437 +                                     
+      438 +  if (isActor) {                     
+      439 +    const whom = blockerUsernames.len
+          +gth === 1 ? esc(blockerUsernames[0]) 
+          +: 'players';                         
+      440 +    area.querySelector('.section-labe
+          +l').textContent = `Waiting for ${whom
+          +} to respond…`;                      
+      441 +    area.querySelector('.action-butto
+          +ns').innerHTML = '';                 
+      442 +  } else {                           
+      443 +    const desc = action === 'foreignA
+          +id'                                  
+      444 +      ? `${esc(actorName)} is taking 
+          +Foreign Aid`                         
+      445 +      : action === 'steal'           
+      446 +        ? `${esc(actorName)} is steal
+          +ing from you`                        
+      447 +        : `${esc(actorName)} is assas
+          +sinating you`;                       
+      448 +    area.querySelector('.section-labe
+          +l').textContent = desc;              
+      449 +    const container = area.querySelec
+          +tor('.action-buttons');              
+      450 +    container.innerHTML = '';        
+      451 +                                     
+      452 +    const blockBtn = document.createE
+          +lement('button');                    
+      453 +    blockBtn.className = 'btn-action'
+          +;                                    
+      454 +    blockBtn.dataset.blockResponse = 
+          +'block';                             
+      455 +    blockBtn.innerHTML = `Block <span
+          + class="action-detail">claim ${esc(bl
+          +ockedBy.join(' or '))}</span>`;      
+      456 +    container.appendChild(blockBtn); 
+      457 +                                     
+      458 +    const allowBtn = document.createE
+          +lement('button');                    
+      459 +    allowBtn.className = 'btn-action'
+          +;                                    
+      460 +    allowBtn.dataset.blockResponse = 
+          +'allow';                             
+      461 +    allowBtn.textContent = 'Allow';  
+      462 +    container.appendChild(allowBtn); 
+      463 +  }                                  
+      464 +});                                  
+      465 +                                     
+      466 +socket.on('actionBlocked', ({ blocker
+          +Name, action }) => {                 
+      467 +  pendingBlock = false;              
+      468 +  // gameUpdate follows to advance tu
+          +rn and refresh UI                    
+      469 +});                                  
+      470 +                                     
+      471 +socket.on('awaitingDiscard', ({ targe
+          +tName }) => {                        
+      472 +  pendingBlock = false;              
+      473 +  waitingForDiscard = true;          
+      474 +  document.querySelector('#action-are
+          +a .section-label').textContent = `Wai
+          +ting for ${esc(targetName)} to lose a
+          + card…`;                             
+      475 +  document.querySelector('#action-are
+          +a .action-buttons').innerHTML = '';  
+      476 +});                                  
+      477 +                                     
+      478  // ── Game over ──
+      479  socket.on('gameOver', ({ winner }) =>
+            {
+      480    pendingDiscard = false;
+
+● Restart the server and hard-refresh. Here's the full
+  block flow:
+  Foreign Aid: Any other player sees "Block (claim
+  Duke) / Allow". If everyone allows, actor gets +2  coins and turn advances. One block cancels it.
+
+  Steal: Only the target sees "Block (claim Captain or
+  Ambassador) / Allow". Same resolution.
+
+  Assassinate: Target sees "Block (claim Contessa) /
+  Allow". If they allow, the existing discard-card
+  prompt appears. If they block, the 3 coins are still
+  spent (same as real Coup).
+
+  Coup, Tax, Income, Exchange: No block phase — resolve  immediately as before.
+
+✻ Churned for 7m 7s
+
+※ recap: Building a multiplayer Coup card game in   Node.js/Socket.io. The blocking system for Foreign 
+  Aid, Steal, and Assassinate was just implemented.   Restart the server and hard-refresh to test it.
+
+❯ there is a bug on assassinate now. Now it states       "Waiting for <player name> to respond..." and        
+  nothing happens. May be due to conflict on player    
+  choosing what to lose and choosing if they block or  
+  allow the assasination. Either way, nothing is       
+  showing up on the target's side so the game is       
+  stalled                                              
+  
+● Found it. The renderGame check if (pendingBlock && 
+  !state.isYourTurn) correctly clears the actor's
+  waiting state when the turn moves on — but it fires  for the blocker too, because the blocker is never the
+  current player. The gameUpdate from broadcastUpdate  arrives milliseconds after blockPhaseStart and
+  immediately hides the Block/Allow prompt before the
+  target can see it.
+
+  The fix: split into two flags — pendingBlock for the
+  actor, pendingBlockResponse for the blocker.
+  renderGame skips its action-area logic entirely for
+  pendingBlockResponse.
+
+● Update(public\lobby.js)
+  ⎿  Added 1 line
+      12  let pendingDiscard = false;
+      13  let waitingForDiscard = false;
+      14  let pendingBlock = false;      15 +let pendingBlockResponse = false;     
+      16        17  const screens = {
+      18    username: document.getElementById('s
+          creen-username'),
+
+● Update(public\lobby.js) 
+  ⎿  Added 3 lines, removed 2 lines
+      238      yourCardsEl.appendChild(div);
+      239    });
+      240        241 -  // Action buttons visible only on y
+          -our turn (skip if waiting to discard           -or block)                            
+      242 -  if (!pendingDiscard) {             
+      241 +  // Action buttons — skip entirely i
+          +f this player is mid-block-response (
+          +blocker)                             
+      242 +  if (!pendingDiscard && !pendingBloc
+          +kResponse) {                         
+      243      if (pendingBlock) {
+      244 +      // Actor waiting for block resp
+          +onse — clear only when turn moves on 
+          +(action resolved)                    
+      245        if (!state.isYourTurn) {
+      246          pendingBlock = false;
+      247          document.getElementById('acti
+           on-area').classList.add('action-hidde
+           n');
+
+● Update the blockPhaseStart handler — actor uses
+  pendingBlock, blocker uses pendingBlockResponse:
+● Update(public\lobby.js)
+  ⎿  Added 3 lines, removed 1 line
+      433    const isBlocker = blockerUsernames.
+           includes(username);
+      434    if (!isActor && !isBlocker) return;      435  
+      436 -  pendingBlock = true;                     436    const area = document.getElementByI
+           d('action-area');
+      437    area.classList.remove('action-hidde
+           n');
+      438  
+      439    if (isActor) {
+      440 +    // pendingBlock already set in th
+          +e click handler — just update the lab
+          +el                                   
+      441      const whom = blockerUsernames.len
+           gth === 1 ? esc(blockerUsernames[0])
+           : 'players';
+      442      area.querySelector('.section-labe
+           l').textContent = `Waiting for ${whom
+           } to respond…`;
+      443      area.querySelector('.action-butto
+           ns').innerHTML = '';
+      444    } else {
+      445 +    // Blocker — use pendingBlockResp
+          +onse so renderGame won't clobber this
+          + UI                                  
+      446 +    pendingBlockResponse = true;     
+      447      const desc = action === 'foreignA
+           id'
+      448        ? `${esc(actorName)} is taking
+           Foreign Aid`
+      449        : action === 'steal'
+
+● Update the block response click handler and
+  actionBlocked to clear both flags:
+● Update(public\lobby.js)
+  ⎿  Added 1 line
+      157    if (btn.dataset.blockResponse !== u
+           ndefined) {
+      158      const response = btn.dataset.bloc           kResponse;
+      159      pendingBlock = false;      160 +    pendingBlockResponse = false;    
+      161      restoreMainActions();
+      162      socket.emit(response === 'block' 
+           ? 'blockAction' : 'allowAction', { co
+           de: roomCode }, ({ success, error })
+           => {
+      163        if (!success) console.error('Bl
+           ock response failed:', error);
+
+● Update(public\lobby.js)
+  ⎿  Added 1 line
+      470  
+      471  socket.on('actionBlocked', ({ blocker
+           Name, action }) => {      472    pendingBlock = false;
+      473 +  pendingBlockResponse = false;            474    // gameUpdate follows to advance tu
+           rn and refresh UI
+      475  });
+      476  
+
+● Restart the server and hard-refresh. The root cause
+  was that renderGame (triggered by the coin-deduction
+  gameUpdate broadcast) saw pendingBlock && !isYourTurn  on the target and immediately hid the Block/Allow
+  prompt. Now blockers use pendingBlockResponse which  renderGame skips entirely, so the prompt stays
+  visible until the target explicitly clicks Block or
+  Allow.
+
+✻ Worked for 1m 36s
+
+※ recap: Building a multiplayer Coup card game in   Node.js with socket.io. The block phase for Steal, 
+  Foreign Aid, and Assassinate was just implemented and  debugged. Restart the server and test the block 
+  mechanics next.
+
+❯ one slight issue with foreign aid. If we are waiting   for a player to allow or block, all other players    
+  should remain on the waiting screen. The next player 
+  to play is shown their options immediately which     
+  breaks correctness                                   
+  
+● The root cause: when a player clicks Allow, the
+  handler clears pendingBlockResponse and calls
+  restoreMainActions() immediately, even though other
+      298      const blocker = room.players.find
+           (p => p.id === socket.id);
+      299      delete room.blockPhase;
+      300 +    io.to(room.code).emit('blockPhase
+          +End');                               
+      301      io.to(room.code).emit('actionBloc
+           ked', { blockerName: blocker ? blocke
+           r.username : 'A player', action: phas
+           e.action });
+      302      room.currentPlayerIdx = (phase.ac
+           torIdx + 1) % room.players.length;
+      303      broadcastUpdate(room);
+
+● Update(server.js)
+  ⎿  Added 1 line
+      312      phase.waitingFor.delete(socket.id
+           );
+      313      if (phase.waitingFor.size > 0) re           turn callback({ success: true });
+      314      delete room.blockPhase;      315 +    io.to(room.code).emit('blockPhase
+          +End');                               
+      316      resolveBlockableAction(room, phas
+           e);
+      317      callback({ success: true });
+      318    });
+
+● Now update the client click handler — clicking Allow
+  shows "Waiting for others…" and leaves
+  pendingBlockResponse set:
+
+● Update(public\lobby.js)
+  ⎿  Added 9 lines, removed 4 lines
+      156  
+      157    if (btn.dataset.blockResponse !== u
+           ndefined) {      158      const response = btn.dataset.bloc
+           kResponse;      159 -    pendingBlock = false;            
+      160 -    pendingBlockResponse = false;    
+      161 -    restoreMainActions();            
+      159 +    // Clear buttons immediately; blo
+          +ckPhaseEnd will fully reset state for
+          + all players                         
+      160 +    document.querySelector('#action-a
+          +rea .action-buttons').innerHTML = '';
+      161 +    document.querySelector('#action-a
+          +rea .section-label').textContent =   
+      162 +      response === 'block' ? 'Blockin
+          +g…' : 'Waiting for others…';         
+      163      socket.emit(response === 'block' 
+           ? 'blockAction' : 'allowAction', { co
+           de: roomCode }, ({ success, error })
+           => {
+      163 -      if (!success) console.error('Bl
+          -ock response failed:', error);       
+      164 +      if (!success) {                
+      165 +        console.error('Block response
+          + failed:', error);                   
+      166 +        pendingBlockResponse = false;
+      167 +        restoreMainActions();        
+      168 +      }                              
+      169      });
+      170      return;
+      171    }
+
+● Add blockPhaseEnd handler which is now the single
+  place that clears both flags for all clients:
+● Update(public\lobby.js)
+  ⎿  Added 6 lines, removed 2 lines
+      473    }
+      474  });
+      475        476 -socket.on('actionBlocked', ({ blocker
+          -Name, action }) => {                       476 +socket.on('blockPhaseEnd', () => {   
+      477    pendingBlock = false;
+      478    pendingBlockResponse = false;
+      479 -  // gameUpdate follows to advance tu
+          -rn and refresh UI                    
+      479 +  // gameUpdate (or chooseCardToDisca
+          +rd for assassinate) follows immediate
+          +ly                                   
+      480  });
+      481  
+      482 +socket.on('actionBlocked', ({ blocker
+          +Name, action }) => {                 
+      483 +  // flags already cleared by blockPh
+          +aseEnd which arrives just before this
+      484 +});                                  
+      485 +                                     
+      486  socket.on('awaitingDiscard', ({ targe
+           tName }) => {
+      487    pendingBlock = false;
+      488    waitingForDiscard = true;
+
+● Restart the server and hard-refresh. The flow now:
+
+  - All eligible blockers show Block/Allow and keep  pendingBlockResponse = true — renderGame ignores them
+  completely  - Clicking Allow shows "Waiting for others…" and
+  keeps the flag set — no action buttons leak through
+  - Only when the server emits blockPhaseEnd (either
+  because someone blocked, or because the last Allow
+  was received) do all clients clear their block state
+  simultaneously, then the gameUpdate that immediately
+  follows renders the correct new state for everyone
+
+✻ Crunched for 2m 35s
+
+※ recap: Building a multiplayer Coup card game in   Node.js with Socket.io. The block phase for Foreign 
+  Aid, Steal, and Assassinate was just fixed. Next:   restart the server and test the block mechanic.
+
+❯ Any action or counteraction using character            influence                                            
+  can be challenged.                                   
+  Any other player can issue a challenge to a player   
+  regardless of whether                                  they are the involved in the action.                 
+  Once an action or counteraction is declared other    
+  players must be given                                
+  an opportunity to challenge. Once play continues     
+  challenges cannot be                                 
+  retro-actively issued.                               
+  If a player is challenged they must prove they had   
+  the required                                         
+  influence by showing the relevant character is one   
+  of their face down                                   
+  cards. If they can’t, or do not wish to, prove it,   
+  they lose the challenge.                             
+  If they can, the challenger loses.                   
+  Whoever loses the challenge immediately loses an     
+  influence.                                           
+  If a player wins a challenge by showing the relevant 
+  character card, they                                 
+  first return that card to the Court deck, re-shuffle 
+  the Court deck and                                   
+  take a random replacement card. (That way they have  
+  not lost an influence                                
+  and other players do not know the new influence card 
+  they have). Then the                                 
+  action or counteraction is resolved.                 
+  If an action is successfully challenged the entire   
+  action fails, and any                                
+  coins paid as the cost of the action are returned to 
+  the player so basically other than coup and income,  
+  other players may challenge any claim of a card      
+  usage.                                               
+
+● This is the most complex feature yet. Let me plan it
+  clearly before writing a line of code.
+
+  Two challenge windows exist per blockable action:
+  1. Action challenge — after  Tax/Steal/Assassinate/Exchange is declared, before
+  the block phase. Any player can challenge the  character claim.
+  2. Block challenge — after a block is declared,
+  before it resolves. Any player can challenge the
+  block claim.
+
+  Challenge resolution: The accused picks a card to
+  reveal. If it matches → challenger loses a card,
+  accused shuffles card back and draws a replacement,
+  action proceeds. If it doesn't match → accused loses
+  a card, action fails (and coins are refunded if
+  applicable).
+
+  Key design decisions:
+  - Reuse chooseCardToDiscard / discardCard for
+  challenge losses, but add an afterDiscard callback so  challenge resolution can chain properly.
+  - Add pendingChallengeResponse flag (like
+  pendingBlockResponse) to keep the action area stable
+  during the challenge window.
+  - Add pendingReveal flag for when the accused must
+  show a card.
+  - challengeWindowOpen replaces the action-area
+  content with Challenge/Pass buttons (same pattern as
+  Block/Allow).
+
+  Let me implement it:
+
+  Read 1 file (ctrl+o to expand)
+  ⎿  API Error: Usage credits required for 1M context ·
+     run /usage-credits to turn them on, or /model to 
+     switch to standard context
+
+✻ Cooked for 15m 37s
+
+❯ /model                                               
+  ⎿  Set model to Sonnet 4.6 (default) and saved as
+     your default for new sessions  
+❯ so did you implement it? just yes or no              
+  ⎿  API Error: Usage credits required for 1M context ·
+     run /usage-credits to turn them on, or /model to 
+     switch to standard context
+
+✻ Crunched for 1s
+
+❯ /compact                                             
+  ⎿  Error: Error during compaction: API Error: Usage
+     credits required for 1M context · run
+     /usage-credits to turn them on, or /model to
+     switch to standard context
